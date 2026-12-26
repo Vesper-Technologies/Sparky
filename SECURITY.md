@@ -51,6 +51,14 @@ Sparky is a local desktop application:
 - Keep Unsloth, Python packages, and the operating system updated.
 - If the token is exposed, reset it immediately and update the environment/settings.
 
+## Model downloads
+
+When the model is missing, Sparky downloads the GGUF and `mmproj` files from
+[`LiquidAI/LFM3-Omni-2B-GGUF`](https://huggingface.co/LiquidAI/LFM3-Omni-2B-GGUF) over HTTPS.
+Downloads are resumed with `.part` files and checked against the expected file size for the
+default model. If you need stricter assurance, download the files through your own trusted
+process, verify their checksums, and place them in `model/`.
+
 ## Dependency installation
 
 On startup Sparky checks Python, Python packages, Unsloth, model files, PowerShell and

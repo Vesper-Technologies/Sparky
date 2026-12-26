@@ -29,7 +29,7 @@ import xml.etree.ElementTree as ET
 from getpass import getpass
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import parse_qs, quote_plus, urlparse
+from urllib.parse import parse_qs, quote, quote_plus, urlparse
 from urllib.request import Request, urlopen
 
 SETTINGS_PATH = Path(__file__).resolve().parent / "settings.json"
@@ -39,6 +39,11 @@ DEPENDENCIES = (
     ("openai", "openai", False),
     ("pypdf", "pypdf", True),
 )
+MODEL_REPO = os.getenv("SPARKY_MODEL_REPO", "LiquidAI/LFM3-Omni-2B-GGUF")
+MODEL_FILE = os.getenv("SPARKY_MODEL_FILE", "LFM3-Omni-2B-BF16.gguf")
+MMPROJ_FILE = os.getenv("SPARKY_MMPROJ_FILE", "mmproj-LFM3-Omni-2B-F16.gguf")
+MODEL_SIZE = 3_466_628_608
+MMPROJ_SIZE = 949_841_248
 
 
 def _read_settings_file():
@@ -92,6 +97,129 @@ def _install_unsloth():
         print((result.stdout or "")[-1000:])
         print((result.stderr or "")[-1000:])
     return _find_unsloth()
+
+
+def _human_size(size):
+    if size >= 1024 ** 3:
+        return f"{size / 1024 ** 3:.2f} GB"
+    if size >= 1024 ** 2:
+        return f"{size / 1024 ** 2:.1f} MB"
+    return f"{size / 1024:.0f} KB"
+
+
+def _download_hf_file(filename, expected_size=0):
+    """Download one Hugging Face file, resuming a leftover .part if possible."""
+    model_dir = ROOT / "model"
+    model_dir.mkdir(parents=True, exist_ok=True)
+    target = model_dir / filename
+    if target.exists():
+        size = target.stat().st_size
+        if size > 10_000_000 and (not expected_size or size == expected_size):
+            return target, "present"
+    part = target.with_name(target.name + ".part")
+    existing = part.stat().st_size if part.exists() else 0
+    if expected_size and existing > expected_size:
+        try:
+            part.unlink()
+        except OSError:
+            pass
+        existing = 0
+    if existing and expected_size and existing == expected_size:
+        part.replace(target)
+        return target, "present"
+    url = (f"https://huggingface.co/{MODEL_REPO}/resolve/main/"
+           f"{quote(filename)}?download=true")
+    headers = {"User-Agent": "SparkyLocalBot/1.0", "Accept": "*/*"}
+    if existing:
+        headers["Range"] = f"bytes={existing}-"
+    print(f"Downloading {filename} from Hugging Face"
+          + (f" (resuming at {_human_size(existing)})" if existing else "") + "...")
+    try:
+        request = Request(url, headers=headers)
+        with urlopen(request, timeout=60) as response:
+            resuming = existing and getattr(response, "status", 200) == 206
+            mode = "ab" if resuming else "wb"
+            base = existing if resuming else 0
+            if not resuming:
+                existing = 0
+            content_length = int(response.headers.get("Content-Length", 0) or 0)
+            total = base + content_length if content_length else 0
+            downloaded = base
+            last_report = 0.0
+            started = time.monotonic()
+            with part.open(mode) as output:
+                while True:
+                    block = response.read(1024 * 1024)
+                    if not block:
+                        break
+                    output.write(block)
+                    downloaded += len(block)
+                    now = time.monotonic()
+                    if now - last_report >= 2:
+                        elapsed = max(0.1, now - started)
+                        speed = (downloaded - base) / elapsed / 1024 ** 2
+                        if total:
+                            percent = downloaded * 100 / total
+                            print(f"\r  {filename}: {percent:5.1f}% "
+                                  f"({_human_size(downloaded)} / {_human_size(total)}, "
+                                  f"{speed:.1f} MB/s)", end="", flush=True)
+                        else:
+                            print(f"\r  {filename}: {_human_size(downloaded)} "
+                                  f"({speed:.1f} MB/s)", end="", flush=True)
+                        last_report = now
+            print()
+        size = part.stat().st_size
+        if expected_size and size != expected_size:
+            raise RuntimeError(f"size mismatch: got {size}, expected {expected_size}")
+        if total and size != total:
+            raise RuntimeError(f"incomplete download: got {size}, expected {total}")
+        part.replace(target)
+        print(f"Saved {filename} ({_human_size(size)}).")
+        return target, "downloaded"
+    except Exception as error:
+        print(f"\nModel download failed for {filename}: {error}")
+        return None, "failed"
+
+
+def _mmproj_name_for(model_name):
+    upper = model_name.upper()
+    for quant in ("Q8_0", "Q4_K_M", "Q4_0"):
+        if quant in upper:
+            return f"mmproj-LFM3-Omni-2B-{quant}.gguf"
+    return MMPROJ_FILE
+
+
+def _ensure_model_files():
+    """Download the main GGUF and matching mmproj when they are missing."""
+    model_dir = ROOT / "model"
+
+    def scan():
+        models, mmproj = [], []
+        try:
+            for path in model_dir.rglob("*.gguf"):
+                if "mmproj" in path.name.lower():
+                    mmproj.append(path.name)
+                else:
+                    models.append(path.name)
+        except OSError:
+            pass
+        return models, mmproj
+
+    models, mmproj = scan()
+    downloaded = []
+    if not models:
+        target, _ = _download_hf_file(MODEL_FILE, MODEL_SIZE)
+        if target:
+            downloaded.append(MODEL_FILE)
+            models, mmproj = scan()
+    if models and not mmproj:
+        filename = _mmproj_name_for(models[0])
+        expected = MMPROJ_SIZE if filename == MMPROJ_FILE else 0
+        target, _ = _download_hf_file(filename, expected)
+        if target:
+            downloaded.append(filename)
+            models, mmproj = scan()
+    return models, mmproj, downloaded
 
 
 def _find_ffmpeg():
@@ -156,21 +284,13 @@ def _runtime_status():
             "path": "",
         },
     }
-    model_dir = ROOT / "model"
-    models, mmproj = [], []
-    try:
-        for path in model_dir.rglob("*.gguf"):
-            if "mmproj" in path.name.lower():
-                mmproj.append(path.name)
-            else:
-                models.append(path.name)
-    except OSError:
-        pass
+    models, mmproj, downloaded = _ensure_model_files()
     external["model"] = {
         "status": "present" if models else "missing",
         "models": models,
         "mmproj": mmproj,
-        "path": str(model_dir),
+        "downloaded": downloaded,
+        "path": str(ROOT / "model"),
     }
     powershell = shutil.which("powershell") or shutil.which("pwsh")
     external["powershell"] = {
@@ -247,7 +367,10 @@ def ensure_dependencies():
     if external["unsloth"]["status"] == "missing":
         sys.exit("Unsloth is required. Install it from https://unsloth.ai/ and restart Sparky.")
     if external["model"]["status"] == "missing":
-        print(f"Warning: no .gguf model found in {external['model']['path']}.")
+        sys.exit("Could not download the model from Hugging Face. "
+                 "Check your connection and restart Sparky.")
+    if not external["model"]["mmproj"]:
+        print("Warning: no mmproj file found; image/audio/video support may not work.")
 
 
 ensure_dependencies()

@@ -5,18 +5,18 @@
 # Sparky
 
 Sparky is a local-first AI companion with a Discord body and a terminal body. It runs
-entirely on your own Windows machine using an included GGUF model, [Unsloth](https://unsloth.ai/),
-and llama.cpp's `llama-server` backend. There is no cloud dependency, no account, and no
-web chat server.
+entirely on your own Windows machine using a GGUF model downloaded from Hugging Face on
+first launch, [Unsloth](https://unsloth.ai/), and llama.cpp's `llama-server` backend.
+There is no cloud dependency, no account, and no web chat server.
 
-The included model is **LFM3-Omni-2B-BF16**, which supports text, images, audio, and short
+The default model is **LFM3-Omni-2B-BF16**, which supports text, images, audio, and short
 video through its `mmproj` files. Sparky adds personality, memory, attachments, web search,
 reminders, maths, and text-to-speech around it.
 
 ## Features
 
-- **Local inference** through Unsloth and `llama-server` (llama.cpp). The model is bundled
-  in `model/`; Sparky only loads a GGUF from its own folder.
+- **Local inference** through Unsloth and `llama-server` (llama.cpp). The model is
+  downloaded into `model/` on first launch and then runs entirely on your machine.
 - **Discord or terminal** bodies. No browser chat server is included.
 - **Personality** defined in [`persona.txt`](persona.txt), with a casual, non-assistant voice.
 - **Senses:** text and documents (`.txt`, `.md`, `.csv`, `.json`, `.docx`, PDFs), images,
@@ -40,11 +40,11 @@ reminders, maths, and text-to-speech around it.
 | Windows 10/11 | TTS uses Windows `System.Speech`; the rest is Python-based. |
 | Python 3.10+ | Tested on Python 3.15. |
 | [Unsloth](https://unsloth.ai/) CLI | Provides the `llama-server` / llama.cpp runtime. Auto-installed on Windows if missing. |
-| GGUF model + `mmproj` | Included in `model/` in both the source and release packages. |
+| GGUF model + `mmproj` | Downloaded automatically from Hugging Face into `model/` on first launch (~4.4 GB). |
 | Discord bot token | Only needed for the Discord body. |
 | PowerShell + `System.Speech` | Optional; required only for spoken replies. |
 | ffmpeg + ffprobe | Optional; improves short-video understanding. Auto-installed with winget when missing. |
-| Network access | For web search, dependency installs and first-time downloads. |
+| Network access | For web search, dependency installs and the first-launch model download. |
 
 Python packages are listed in [`requirements.txt`](requirements.txt):
 
@@ -55,12 +55,14 @@ Python packages are listed in [`requirements.txt`](requirements.txt):
 On startup, Sparky checks the Python version, these packages, the Unsloth/llama.cpp
 runtime, the model and `mmproj` files, PowerShell and ffmpeg. Missing Python packages are
 installed with `pip`; Unsloth is installed with its official Windows installer if it is
-missing; ffmpeg is installed with winget if it is missing. Already-working requirements are
-skipped. Everything is recorded in `settings.json` under `dependencies`.
+missing; ffmpeg is installed with winget if it is missing; and the model is downloaded from
+Hugging Face if it is not present. Already-working requirements are skipped. Everything is
+recorded in `settings.json` under `dependencies`.
 
 ## Quick start
 
-1. Put Sparky's folder somewhere permanent. The GGUF files live in `model/`.
+1. Put Sparky's folder somewhere permanent. The first launch downloads the model and
+   `mmproj` files into `model/` (~4.4 GB).
 2. Sparky will try to install Unsloth automatically if it is missing. If that fails,
    install it in PowerShell:
    ```powershell
@@ -77,11 +79,19 @@ skipped. Everything is recorded in `settings.json` under `dependencies`.
 
 ### Model files
 
-Sparky searches its own folder recursively for `.gguf` files and uses the first suitable
-model. `mmproj` files are companion files and are skipped when selecting the main model.
-The GitHub source package includes the model under `model/`, with `.gguf` files tracked by
-Git LFS. Install Git LFS and run `git lfs pull` after cloning; a downloaded release ZIP
-already contains the files directly.
+Sparky downloads its default model from
+[`LiquidAI/LFM3-Omni-2B-GGUF`](https://huggingface.co/LiquidAI/LFM3-Omni-2B-GGUF) on first
+launch and searches its own folder recursively for `.gguf` files after that. `mmproj` files
+are companion files and are skipped when selecting the main model. Downloads support
+resume: a cut-off transfer leaves a `.part` file that continues next launch.
+
+Advanced overrides:
+
+```powershell
+$env:SPARKY_MODEL_REPO = "LiquidAI/LFM3-Omni-2B-GGUF"
+$env:SPARKY_MODEL_FILE = "LFM3-Omni-2B-BF16.gguf"
+$env:SPARKY_MMPROJ_FILE = "mmproj-LFM3-Omni-2B-F16.gguf"
+```
 
 Expected files:
 
@@ -170,12 +180,12 @@ sparky/
 ├── memory.json               # Local conversation memory (do not commit)
 ├── reminders.json            # Pending reminders, created on first use
 └── model/
-    └── *.gguf                # Local model and mmproj files
+    └── *.gguf                # Downloaded on first launch; cached locally
 ```
 
 ## How it works
 
-1. `sparky.py` checks dependencies, then loads a GGUF from `model/`.
+1. `sparky.py` checks dependencies and downloads the GGUF model into `model/` if missing.
 2. It starts `unsloth run`, which launches the llama.cpp `llama-server` runtime.
 3. The Discord client or terminal passes messages to `Brain.reply`.
 4. `Brain` builds a system prompt from `persona.txt`, surroundings, memory, search results,
@@ -183,13 +193,14 @@ sparky/
 5. Replies stream back to Discord, are split at 2,000 characters when needed, and can be
    spoken through Windows SAPI.
 
-The local model endpoint is not exposed as a public web service; the optional browser chat
-server from earlier versions has been removed.
+The local model endpoint is not exposed as a public web service; the browser chat server
+from earlier versions has been removed.
 
 ## Limitations
 
-- The included 2B model is small; it can still be wrong or repetitive.
-- First load can take a while, especially on CPU or the first run.
+- The default 2B model is small; it can still be wrong or repetitive.
+- The first launch downloads about 4.4 GB and can take a while; model loading is also slower
+  on CPU.
 - Vision and audio need the matching `mmproj` files. Video also needs a working
   `ffmpeg`/`ffprobe` installation for `llama-server`; otherwise it falls back to a note.
 - TTS is Windows-only and uses the default `System.Speech` voice.
@@ -209,7 +220,8 @@ model files and dependencies you trust.
 
 | Problem | Fix |
 | --- | --- |
-| `No GGUF model found` | Put a `.gguf` file in `model/`. |
+| `No GGUF model found` | Delete any incomplete `.part` files, check your connection, and let the first-launch download finish. |
+| Model download is slow or stops | It resumes automatically next launch; make sure there is enough disk space. |
 | `The 'unsloth' command was not found` | Let the automatic installer finish, or install Unsloth manually and open a new terminal. |
 | Package install fails | Run `python -m pip install -r requirements.txt` manually. |
 | Discord rejects the token | Reset the token in the Developer Portal and run again. |
