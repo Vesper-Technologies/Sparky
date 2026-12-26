@@ -5,8 +5,6 @@ import base64
 import csv
 import datetime
 import html
-import importlib.metadata
-import importlib.util
 import io
 import ipaddress
 import json
@@ -29,351 +27,8 @@ import xml.etree.ElementTree as ET
 from getpass import getpass
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import parse_qs, quote, quote_plus, urlparse
+from urllib.parse import parse_qs, quote_plus, urlparse
 from urllib.request import Request, urlopen
-
-SETTINGS_PATH = Path(__file__).resolve().parent / "settings.json"
-ROOT = SETTINGS_PATH.parent
-DEPENDENCIES = (
-    ("discord.py", "discord", False),
-    ("openai", "openai", False),
-    ("pypdf", "pypdf", True),
-)
-MODEL_REPO = os.getenv("SPARKY_MODEL_REPO", "LiquidAI/LFM3-Omni-2B-GGUF")
-MODEL_FILE = os.getenv("SPARKY_MODEL_FILE", "LFM3-Omni-2B-BF16.gguf")
-MMPROJ_FILE = os.getenv("SPARKY_MMPROJ_FILE", "mmproj-LFM3-Omni-2B-F16.gguf")
-MODEL_SIZE = 3_466_628_608
-MMPROJ_SIZE = 949_841_248
-
-
-def _read_settings_file():
-    try:
-        data = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-
-def _write_settings_file(settings):
-    temp = SETTINGS_PATH.with_suffix(".tmp")
-    temp.write_text(json.dumps(settings, indent=2), encoding="utf-8")
-    temp.replace(SETTINGS_PATH)
-
-
-def _find_unsloth():
-    """Find the Unsloth CLI on PATH or in its usual install folder."""
-    found = shutil.which("unsloth")
-    if found:
-        return found
-    home = Path.home()
-    candidates = [
-        home / ".unsloth" / "studio" / "bin" / "unsloth.exe",
-        home / ".unsloth" / "studio" / "bin" / "unsloth",
-        home / ".local" / "bin" / "unsloth",
-    ]
-    for candidate in candidates:
-        if candidate.is_file():
-            os.environ["PATH"] = (str(candidate.parent) + os.pathsep
-                                  + os.environ.get("PATH", ""))
-            return str(candidate)
-    return None
-
-
-def _install_unsloth():
-    """Try the official Unsloth installer on Windows, then look again."""
-    powershell = shutil.which("powershell") or shutil.which("pwsh")
-    if not powershell:
-        return None
-    print("Unsloth was not found; installing it now...")
-    try:
-        result = subprocess.run(
-            [powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
-             "irm https://unsloth.ai/install.ps1 | iex"],
-            capture_output=True, text=True, timeout=900)
-    except Exception as error:
-        print(f"Unsloth installer failed: {error}")
-        return None
-    if result.returncode != 0:
-        print((result.stdout or "")[-1000:])
-        print((result.stderr or "")[-1000:])
-    return _find_unsloth()
-
-
-def _human_size(size):
-    if size >= 1024 ** 3:
-        return f"{size / 1024 ** 3:.2f} GB"
-    if size >= 1024 ** 2:
-        return f"{size / 1024 ** 2:.1f} MB"
-    return f"{size / 1024:.0f} KB"
-
-
-def _download_hf_file(filename, expected_size=0):
-    """Download one Hugging Face file, resuming a leftover .part if possible."""
-    model_dir = ROOT / "model"
-    model_dir.mkdir(parents=True, exist_ok=True)
-    target = model_dir / filename
-    if target.exists():
-        size = target.stat().st_size
-        if size > 10_000_000 and (not expected_size or size == expected_size):
-            return target, "present"
-    part = target.with_name(target.name + ".part")
-    existing = part.stat().st_size if part.exists() else 0
-    if expected_size and existing > expected_size:
-        try:
-            part.unlink()
-        except OSError:
-            pass
-        existing = 0
-    if existing and expected_size and existing == expected_size:
-        part.replace(target)
-        return target, "present"
-    url = (f"https://huggingface.co/{MODEL_REPO}/resolve/main/"
-           f"{quote(filename)}?download=true")
-    headers = {"User-Agent": "SparkyLocalBot/1.0", "Accept": "*/*"}
-    if existing:
-        headers["Range"] = f"bytes={existing}-"
-    print(f"Downloading {filename} from Hugging Face"
-          + (f" (resuming at {_human_size(existing)})" if existing else "") + "...")
-    try:
-        request = Request(url, headers=headers)
-        with urlopen(request, timeout=60) as response:
-            resuming = existing and getattr(response, "status", 200) == 206
-            mode = "ab" if resuming else "wb"
-            base = existing if resuming else 0
-            if not resuming:
-                existing = 0
-            content_length = int(response.headers.get("Content-Length", 0) or 0)
-            total = base + content_length if content_length else 0
-            downloaded = base
-            last_report = 0.0
-            started = time.monotonic()
-            with part.open(mode) as output:
-                while True:
-                    block = response.read(1024 * 1024)
-                    if not block:
-                        break
-                    output.write(block)
-                    downloaded += len(block)
-                    now = time.monotonic()
-                    if now - last_report >= 2:
-                        elapsed = max(0.1, now - started)
-                        speed = (downloaded - base) / elapsed / 1024 ** 2
-                        if total:
-                            percent = downloaded * 100 / total
-                            print(f"\r  {filename}: {percent:5.1f}% "
-                                  f"({_human_size(downloaded)} / {_human_size(total)}, "
-                                  f"{speed:.1f} MB/s)", end="", flush=True)
-                        else:
-                            print(f"\r  {filename}: {_human_size(downloaded)} "
-                                  f"({speed:.1f} MB/s)", end="", flush=True)
-                        last_report = now
-            print()
-        size = part.stat().st_size
-        if expected_size and size != expected_size:
-            raise RuntimeError(f"size mismatch: got {size}, expected {expected_size}")
-        if total and size != total:
-            raise RuntimeError(f"incomplete download: got {size}, expected {total}")
-        part.replace(target)
-        print(f"Saved {filename} ({_human_size(size)}).")
-        return target, "downloaded"
-    except Exception as error:
-        print(f"\nModel download failed for {filename}: {error}")
-        return None, "failed"
-
-
-def _mmproj_name_for(model_name):
-    upper = model_name.upper()
-    for quant in ("Q8_0", "Q4_K_M", "Q4_0"):
-        if quant in upper:
-            return f"mmproj-LFM3-Omni-2B-{quant}.gguf"
-    return MMPROJ_FILE
-
-
-def _ensure_model_files():
-    """Download the main GGUF and matching mmproj when they are missing."""
-    model_dir = ROOT / "model"
-
-    def scan():
-        models, mmproj = [], []
-        try:
-            for path in model_dir.rglob("*.gguf"):
-                if "mmproj" in path.name.lower():
-                    mmproj.append(path.name)
-                else:
-                    models.append(path.name)
-        except OSError:
-            pass
-        return models, mmproj
-
-    models, mmproj = scan()
-    downloaded = []
-    if not models:
-        target, _ = _download_hf_file(MODEL_FILE, MODEL_SIZE)
-        if target:
-            downloaded.append(MODEL_FILE)
-            models, mmproj = scan()
-    if models and not mmproj:
-        filename = _mmproj_name_for(models[0])
-        expected = MMPROJ_SIZE if filename == MMPROJ_FILE else 0
-        target, _ = _download_hf_file(filename, expected)
-        if target:
-            downloaded.append(filename)
-            models, mmproj = scan()
-    return models, mmproj, downloaded
-
-
-def _find_ffmpeg():
-    """Find ffmpeg and ffprobe, including winget's package folder."""
-    ffmpeg = shutil.which("ffmpeg")
-    ffprobe = shutil.which("ffprobe")
-    if ffmpeg and ffprobe:
-        return ffmpeg, ffprobe
-    roots = []
-    local = os.environ.get("LOCALAPPDATA")
-    if local:
-        roots.append(Path(local) / "Microsoft" / "WinGet" / "Packages")
-    program_files = os.environ.get("ProgramFiles")
-    if program_files:
-        roots.append(Path(program_files) / "ffmpeg")
-    roots.append(Path("C:/ffmpeg"))
-    for root in roots:
-        try:
-            candidates = root.rglob("ffmpeg.exe")
-            for candidate in candidates:
-                probe = candidate.with_name("ffprobe.exe")
-                if probe.is_file():
-                    folder = str(candidate.parent)
-                    os.environ["PATH"] = folder + os.pathsep + os.environ.get("PATH", "")
-                    os.environ["LLAMA_ARG_VIDEO_FFMPEG_DIR"] = folder
-                    return str(candidate), str(probe)
-        except OSError:
-            pass
-    return None, None
-
-
-def _install_ffmpeg():
-    """Install ffmpeg with winget when it is missing on Windows."""
-    winget = shutil.which("winget")
-    if not winget:
-        return None, None
-    print("ffmpeg was not found; installing it with winget...")
-    try:
-        subprocess.run(
-            [winget, "install", "--id", "Gyan.FFmpeg", "-e", "--silent",
-             "--disable-interactivity", "--accept-source-agreements",
-             "--accept-package-agreements"],
-            capture_output=True, text=True, timeout=900)
-    except Exception as error:
-        print(f"ffmpeg installer failed: {error}")
-        return None, None
-    return _find_ffmpeg()
-
-
-def _runtime_status():
-    """Check the non-Python requirements Sparky needs to start."""
-    unsloth = _find_unsloth()
-    if not unsloth:
-        unsloth = _install_unsloth()
-    external = {
-        "unsloth": {
-            "status": "present" if unsloth else "missing",
-            "path": unsloth or "",
-        },
-        "llama_cpp": {
-            "status": "bundled with Unsloth" if unsloth else "missing",
-            "path": "",
-        },
-    }
-    models, mmproj, downloaded = _ensure_model_files()
-    external["model"] = {
-        "status": "present" if models else "missing",
-        "models": models,
-        "mmproj": mmproj,
-        "downloaded": downloaded,
-        "path": str(ROOT / "model"),
-    }
-    powershell = shutil.which("powershell") or shutil.which("pwsh")
-    external["powershell"] = {
-        "status": "present" if powershell else "optional - missing",
-        "path": powershell or "",
-    }
-    ffmpeg, ffprobe = _find_ffmpeg()
-    ffmpeg_status = "present"
-    if not (ffmpeg and ffprobe):
-        ffmpeg, ffprobe = _install_ffmpeg()
-        ffmpeg_status = "installed" if ffmpeg and ffprobe else "optional - not installed"
-    external["ffmpeg"] = {
-        "status": ffmpeg_status,
-        "path": ffmpeg or "",
-        "ffprobe": ffprobe or "",
-    }
-    return external
-
-
-def ensure_dependencies():
-    """Install/check Python, Unsloth, model files and optional media tools."""
-    if sys.version_info < (3, 10):
-        sys.exit("Sparky needs Python 3.10 or newer.")
-    settings = _read_settings_file()
-    packages = {}
-    for pip_name, module_name, optional in DEPENDENCIES:
-        try:
-            present = importlib.util.find_spec(module_name) is not None
-        except Exception:
-            present = False
-        version = "unknown"
-        if present:
-            status = "skipped (already installed)"
-            try:
-                version = importlib.metadata.version(pip_name)
-            except importlib.metadata.PackageNotFoundError:
-                pass
-        else:
-            print(f"Sparky needs {pip_name}; installing it now...")
-            result = subprocess.run(
-                [sys.executable, "-m", "pip", "install",
-                 "--disable-pip-version-check", pip_name],
-                capture_output=True, text=True)
-            importlib.invalidate_caches()
-            present = importlib.util.find_spec(module_name) is not None
-            if present:
-                status = "installed"
-                try:
-                    version = importlib.metadata.version(pip_name)
-                except importlib.metadata.PackageNotFoundError:
-                    pass
-            else:
-                status = "optional - not installed" if optional else "failed"
-                if not optional:
-                    print(result.stdout[-2000:])
-                    print(result.stderr[-2000:])
-                    sys.exit(f"Could not install required dependency {pip_name}.")
-        packages[pip_name] = {"status": status, "version": version}
-
-    external = _runtime_status()
-    settings["dependencies"] = {
-        "python": platform.python_version(),
-        "checked_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-        "packages": packages,
-        "external": external,
-    }
-    _write_settings_file(settings)
-    print("Dependencies: " + ", ".join(
-        f"{name} {info['version']} [{info['status']}]"
-        for name, info in packages.items()))
-    print("Runtime: Unsloth: {}, model: {}, PowerShell: {}, ffmpeg: {}".format(
-        external["unsloth"]["status"], external["model"]["status"],
-        external["powershell"]["status"], external["ffmpeg"]["status"]))
-    if external["unsloth"]["status"] == "missing":
-        sys.exit("Unsloth is required. Install it from https://unsloth.ai/ and restart Sparky.")
-    if external["model"]["status"] == "missing":
-        sys.exit("Could not download the model from Hugging Face. "
-                 "Check your connection and restart Sparky.")
-    if not external["model"]["mmproj"]:
-        print("Warning: no mmproj file found; image/audio/video support may not work.")
-
-
-ensure_dependencies()
 
 import discord
 from openai import OpenAI
@@ -454,8 +109,21 @@ Talk like a real friend in chat: casual, relaxed and direct. Never sound like a 
 No assistant phrasing ("How can I help you today?", "I'd be happy to", "Let me know if you need anything else"), no emoji spam, no fake hype, and no generic offers to help at the end.
 You're honest that you're an AI if it comes up. Say when you're unsure instead of making things up.
 Keep replies short unless the question really needs detail."""
-OWNER_COMMAND = re.compile(r"^!(pause|resume|say|threads?)\b\s*(.*)", re.S | re.I)
+OWNER_COMMAND = re.compile(r"^!(pause|resume|say|threads?|channel)\b\s*(.*)", re.S | re.I)
 VOICE_COMMAND = re.compile(r"^!voice\b\s*(.*)", re.S | re.I)
+HELP_COMMAND = re.compile(r"^!help\b", re.I)
+HELP_TEXT = """**Sparky commands**
+
+**Anyone**
+• `!voice [on|off]` — turn spoken WAV replies on or off.
+
+**Owner only**
+• `!pause` — stop Sparky replying.
+• `!resume` — start replying again.
+• `!say <text>` — send a spoken WAV immediately.
+• `!threads [on|off]` — toggle private threads or reply directly in the channel.
+• `!channel <channel_id>` — only speak in that channel.
+• `!channel` — unlock and speak in all channels again."""
 FACTS = re.compile(
     r"\b(?:my name is|call me|i(?:['’]m| am) from|i live in|"
     r"i work (?:at|as|for)|my favou?rite [\w ]{1,20} is|my birthday is|"
@@ -575,15 +243,40 @@ def cooldown_seconds():
 def is_owner(msg):
     """True only for the configured owner's Discord account."""
     settings = load_settings()
-    owner_id = str(settings.get("owner_id") or OWNER_ID)
+    owner_id = str(settings.get("owner_id") or "")
     if owner_id:
         return str(msg.author.id) == owner_id
+    owner_username = str(settings.get("owner_username") or "").strip().lstrip("@").lower()
     names = {str(getattr(msg.author, "name", "")).lower(),
              str(getattr(msg.author, "display_name", "")).lower()}
+    if owner_username:
+        if owner_username in names:
+            save_setting("owner_id", str(msg.author.id))
+            return True
+        return False
+    # Legacy fallback for settings created before the owner prompt existed.
+    fallback_id = str(OWNER_ID or "")
+    if fallback_id:
+        return str(msg.author.id) == fallback_id
     if names & OWNER_NAMES:
         save_setting("owner_id", str(msg.author.id))
         return True
     return False
+
+
+def save_owner_identity(value):
+    """Save an owner ID or username from the setup prompt."""
+    value = (value or "").strip().lstrip("@")
+    if not value:
+        return None
+    if re.fullmatch(r"\d{5,}", value):
+        save_setting("owner_id", value)
+        save_setting("owner_username", None)
+        return f"Owner locked to Discord user ID {value}."
+    name = value.lower()
+    save_setting("owner_id", None)
+    save_setting("owner_username", name)
+    return f"Owner locked to Discord username/display name '{value}'."
 
 
 def channel_allowed(msg):
@@ -1896,6 +1589,29 @@ def run_discord(brain, token):
             if in_channel:
                 return "Threads off. I'll reply directly in the channel."
             return "Threads on. I'll make a private thread for each chat."
+        if command == "channel":
+            current = [str(c) for c in (load_settings().get("allowed_channels") or [])]
+            if rest.strip().lower() in ("", "off", "clear", "all", "reset"):
+                if current:
+                    save_setting("allowed_channels", None)
+                    return "Channel lock off. I'll speak in all channels again."
+                return "Channel lock is already off."
+            match = re.search(r"\d{5,}", rest)
+            if not match:
+                return "Give me a channel ID, like !channel 123456789012345678."
+            channel_id = match.group(0)
+            channel = bot.get_channel(int(channel_id))
+            if channel is None:
+                try:
+                    channel = await bot.fetch_channel(int(channel_id))
+                except Exception:
+                    return f"I can't see a channel with ID {channel_id}."
+            if current == [channel_id]:
+                save_setting("allowed_channels", None)
+                return "Channel lock off. I'll speak in all channels again."
+            save_setting("allowed_channels", [channel_id])
+            name = getattr(channel, "name", channel_id)
+            return f"Channel lock on. I'll only speak in #{name} ({channel_id})."
         if command == "say":
             if not rest.strip():
                 return "What should I say?"
@@ -2056,7 +1772,8 @@ def run_discord(brain, token):
 
         voice_cmd = VOICE_COMMAND.match(text)
         if voice_cmd:
-            if direct or own_thread or owner or bot.user in msg.mentions:
+            if ((direct or own_thread or owner or bot.user in msg.mentions)
+                    and (owner or channel_allowed(msg))):
                 arg = voice_cmd.group(1).strip().lower()
                 if arg in ("", "on", "true", "1"):
                     save_setting("voice_enabled", True)
@@ -2066,6 +1783,13 @@ def run_discord(brain, token):
                     await msg.reply("Voice replies off.")
                 else:
                     await msg.reply("Use !voice on or !voice off.")
+            return
+
+        if HELP_COMMAND.match(text):
+            reachable = direct or own_thread or owner or bot.user in msg.mentions
+            if reachable and (owner or channel_allowed(msg)):
+                for chunk in split_message(HELP_TEXT):
+                    await msg.reply(chunk)
             return
 
         if load_settings().get("paused"):
@@ -2183,6 +1907,21 @@ def ask(title, options):
             return int(answer)
 
 
+def configure_owner():
+    """Prompt for the owner account after the Discord token is supplied."""
+    settings = load_settings()
+    current = settings.get("owner_id") or settings.get("owner_username")
+    if current:
+        return
+    print("\nWho owns this Sparky? Use your Discord user ID (recommended) or username.")
+    try:
+        answer = input("Owner user ID or username: ").strip()
+    except (EOFError, KeyboardInterrupt):
+        return
+    result = save_owner_identity(answer)
+    print(result or "No owner set; owner commands use the built-in fallback.")
+
+
 def main():
     model = choose_model()
     body = ask("Which body?", ["Discord bot", "Terminal chat"])
@@ -2191,6 +1930,7 @@ def main():
         token = (os.getenv("DISCORD_TOKEN")
                  or load_settings().get("discord_token")
                  or getpass("Discord bot token (hidden, saved for next time): ")).strip()
+        configure_owner()
 
     process = None
     try:

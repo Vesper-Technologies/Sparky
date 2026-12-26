@@ -29,7 +29,8 @@ reminders, maths, and text-to-speech around it.
 - **Web search:** DuckDuckGo lookup when asked, with sources. Search only; no code or
   system access is exposed to Discord users.
 - **Voice:** opt-in text-to-speech via Windows SAPI. Replies can be sent as WAV attachments.
-- **Owner controls:** pause/resume, manual speech, and private-thread vs channel reply mode.
+- **Owner controls:** pause/resume, manual speech, private-thread vs channel reply mode,
+  and a one-channel speech lock.
 - **Safety defaults:** local model tools disabled, public-URL-only fetching, attachment size
   caps, per-user cooldowns, and owner-only administrative commands.
 
@@ -38,7 +39,7 @@ reminders, maths, and text-to-speech around it.
 | Requirement | Notes |
 | --- | --- |
 | Windows 10/11 | TTS uses Windows `System.Speech`; the rest is Python-based. |
-| Python 3.10+ | Tested on Python 3.15. |
+| Python 3.10+ | Tested on Python 3.15; the launcher tries winget if Python is missing. |
 | [Unsloth](https://unsloth.ai/) CLI | Provides the `llama-server` / llama.cpp runtime. Auto-installed on Windows if missing. |
 | GGUF model + `mmproj` | Downloaded automatically from Hugging Face into `model/` on first launch (~4.4 GB). |
 | Discord bot token | Only needed for the Discord body. |
@@ -52,30 +53,30 @@ Python packages are listed in [`requirements.txt`](requirements.txt):
 - `openai`
 - `pypdf` (PDF reading; optional)
 
-On startup, Sparky checks the Python version, these packages, the Unsloth/llama.cpp
-runtime, the model and `mmproj` files, PowerShell and ffmpeg. Missing Python packages are
-installed with `pip`; Unsloth is installed with its official Windows installer if it is
-missing; ffmpeg is installed with winget if it is missing; and the model is downloaded from
-Hugging Face if it is not present. Already-working requirements are skipped. Everything is
-recorded in `settings.json` under `dependencies`.
+The [`start_sparky.bat`](start_sparky.bat) launcher does the setup before Python starts,
+with a step progress bar. It checks the Python version, Python packages, the
+Unsloth/llama.cpp runtime, the model and `mmproj` files, PowerShell and ffmpeg. Missing
+Python packages are installed with `pip`; Unsloth is installed with its official Windows
+installer if missing; ffmpeg is installed with winget if missing; and the model is
+downloaded from Hugging Face if absent. Results are recorded in `settings.json` under
+`dependencies`. Running `python sparky.py` directly afterwards is fine.
 
 ## Quick start
 
 1. Put Sparky's folder somewhere permanent. The first launch downloads the model and
    `mmproj` files into `model/` (~4.4 GB).
-2. Sparky will try to install Unsloth automatically if it is missing. If that fails,
+2. Let the launcher install Unsloth automatically if it is missing. If that fails,
    install it in PowerShell:
    ```powershell
    irm https://unsloth.ai/install.ps1 | iex
    ```
    Open a new terminal afterwards.
-3. Start Sparky by double-clicking [`start_sparky.bat`](start_sparky.bat), or run:
-   ```powershell
-   python sparky.py
-   ```
+3. Start Sparky by double-clicking [`start_sparky.bat`](start_sparky.bat). The launcher
+   installs/checks dependencies with a progress bar, then runs `sparky.py`.
 4. Choose **Discord bot** or **Terminal chat**.
-5. On the first Discord run, paste the bot token when prompted. It is saved to
-   `settings.json`; you can also set the `DISCORD_TOKEN` environment variable.
+5. On the first Discord run, paste the bot token when prompted, then enter your Discord
+   user ID (recommended) or username for owner commands. Both are saved to `settings.json`;
+   the token can also come from the `DISCORD_TOKEN` environment variable.
 
 ### Model files
 
@@ -93,14 +94,15 @@ $env:SPARKY_MODEL_FILE = "LFM3-Omni-2B-BF16.gguf"
 $env:SPARKY_MMPROJ_FILE = "mmproj-LFM3-Omni-2B-F16.gguf"
 ```
 
-Expected files:
+Expected default files:
 
 ```text
 model/
 ├── LFM3-Omni-2B-BF16.gguf
-├── mmproj-LFM3-Omni-2B-F16.gguf
-└── mmproj-LFM3-Omni-2B-Q4_K_M.gguf
+└── mmproj-LFM3-Omni-2B-F16.gguf
 ```
+
+If you use a different quant, Sparky downloads the matching `mmproj` automatically.
 
 ## Discord setup
 
@@ -113,12 +115,14 @@ model/
    - Create Private Threads
    - Send Messages in Threads
    - Attach Files
-4. Fill in the **Owner** settings so only your account can use administrative commands:
+4. The first Discord launch asks for the owner account. Enter your Discord user ID
+   (recommended) or username; you can also edit the **Owner** settings manually:
    - `OWNER_ID` in `sparky.py`, and/or
-   - `owner_id` in `settings.json`.
+   - `owner_id` or `owner_username` in `settings.json`.
 
 The bot creates a private thread per person by default. Use `!threads off` if you would
-rather it reply directly in the channel.
+rather it reply directly in the channel, or `!channel <channel_id>` to make it speak only
+in one channel.
 
 ## Commands
 
@@ -130,7 +134,10 @@ rather it reply directly in the channel.
 | `!threads` | Owner | Toggles private-thread mode. |
 | `!threads on` | Owner | Creates a private thread for each chat. |
 | `!threads off` | Owner | Replies directly in the channel. |
+| `!channel <channel_id>` | Owner | Only speaks in that channel; running the same command again or `!channel` clears the lock. |
+| `!channel` | Owner | Removes the channel lock and speaks in all channels again. |
 | `!voice on` / `!voice off` | Anyone | Enables or disables spoken WAV attachments on replies. |
+| `!help` | Anyone | Shows the command list. |
 
 You can also talk normally. Sparky handles these without commands:
 
@@ -151,11 +158,13 @@ Created automatically. Do not commit this file to a public repository.
 | --- | --- |
 | `discord_token` | Bot token, saved after Discord accepts it. |
 | `owner_id` | Discord user ID allowed to use owner commands. |
+| `owner_username` | Fallback owner username or display name if no `owner_id` is set. |
 | `paused` | `true` while Sparky is paused. |
 | `voice_enabled` | `true` when spoken replies are enabled. |
 | `thread_mode` | `"channel"` means reply in the channel instead of a thread. |
+| `allowed_channels` | Optional list of channel IDs where Sparky is allowed to speak. |
 | `cooldown_seconds` | Per-user reply cooldown; default `0.8`. |
-| `dependencies` | Last check: Python version, package versions/status, Unsloth, model/mmproj, PowerShell, ffmpeg, timestamp. |
+| `dependencies` | Last launcher check: Python version, package/runtime statuses, model state, timestamp. |
 
 ### `persona.txt`
 
@@ -175,6 +184,7 @@ sparky/
 ├── persona.txt               # Sparky's personality
 ├── requirements.txt          # Python dependencies
 ├── start_sparky.bat          # Windows one-click launcher
+├── uninstall.bat             # Removes Sparky files after confirmation
 ├── assets/sparky-hero.png    # README hero image
 ├── settings.json             # Local secrets and settings (do not commit)
 ├── memory.json               # Local conversation memory (do not commit)
@@ -185,7 +195,7 @@ sparky/
 
 ## How it works
 
-1. `sparky.py` checks dependencies and downloads the GGUF model into `model/` if missing.
+1. `start_sparky.bat` checks dependencies and downloads the GGUF model into `model/` if missing.
 2. It starts `unsloth run`, which launches the llama.cpp `llama-server` runtime.
 3. The Discord client or terminal passes messages to `Brain.reply`.
 4. `Brain` builds a system prompt from `persona.txt`, surroundings, memory, search results,
@@ -216,6 +226,13 @@ See [`SECURITY.md`](SECURITY.md) for the security model and reporting instructio
 short: keep `settings.json` and `memory.json` private, use a non-admin account, and only run
 model files and dependencies you trust.
 
+## Uninstall
+
+Run [`uninstall.bat`](uninstall.bat). It asks whether to remove everything (including
+settings, memory, reminders and the downloaded model) or keep your personal data, then
+requires you to type `UNINSTALL` to confirm. Shared Python packages, Unsloth and ffmpeg are
+left installed for other programs.
+
 ## Troubleshooting
 
 | Problem | Fix |
@@ -227,7 +244,7 @@ model files and dependencies you trust.
 | Discord rejects the token | Reset the token in the Developer Portal and run again. |
 | Images/audio aren't understood | Check the `mmproj` file is present and the model supports it. |
 | Voice unavailable | Confirm Windows PowerShell and `System.Speech` are available. |
-| Bot doesn't answer in a channel | Mention it, DM it, use its private thread, or check `!threads` mode. |
+| Bot doesn't answer in a channel | Mention it, DM it, use its private thread, check `!threads` mode, or check whether `!channel` locked it elsewhere. |
 
 ## License
 

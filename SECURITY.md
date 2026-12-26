@@ -45,7 +45,8 @@ Sparky is a local desktop application:
 - Set file permissions so only your Windows account can read Sparky's folder.
 - Prefer the `DISCORD_TOKEN` environment variable if you do not want the token stored in
   `settings.json`.
-- Set a real `owner_id` and keep the bot's Discord permissions minimal.
+- Set a real `owner_id` and keep the bot's Discord permissions minimal. Prefer `owner_id`
+  over `owner_username`; display names can be imitated.
 - Run Sparky as a normal user, not as Administrator.
 - Only use model files, `mmproj` files, and dependencies from sources you trust.
 - Keep Unsloth, Python packages, and the operating system updated.
@@ -53,7 +54,7 @@ Sparky is a local desktop application:
 
 ## Model downloads
 
-When the model is missing, Sparky downloads the GGUF and `mmproj` files from
+When the model is missing, the launcher downloads the GGUF and `mmproj` files from
 [`LiquidAI/LFM3-Omni-2B-GGUF`](https://huggingface.co/LiquidAI/LFM3-Omni-2B-GGUF) over HTTPS.
 Downloads are resumed with `.part` files and checked against the expected file size for the
 default model. If you need stricter assurance, download the files through your own trusted
@@ -61,8 +62,8 @@ process, verify their checksums, and place them in `model/`.
 
 ## Dependency installation
 
-On startup Sparky checks Python, Python packages, Unsloth, model files, PowerShell and
-ffmpeg. It may run:
+The `start_sparky.bat` launcher checks Python, Python packages, Unsloth, model files,
+PowerShell and ffmpeg before starting Python. It may run:
 
 ```text
 python -m pip install <missing package>

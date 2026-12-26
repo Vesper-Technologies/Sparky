@@ -3,8 +3,8 @@ discord.py>=2.3
 openai>=1.0
 pypdf>=3.0
 
-# Sparky also checks the Python version, Unsloth + llama.cpp runtime,
-# PowerShell, ffmpeg, and downloads model/*.gguf + mmproj files from
-# Hugging Face when missing.
-# Unsloth is installed separately if the automatic installer cannot run:
+# Sparky's start_sparky.bat launcher checks these packages, the Python version,
+# Unsloth + llama.cpp runtime, PowerShell, ffmpeg, and downloads model/*.gguf
+# plus mmproj files from Hugging Face when missing.
+# Unsloth is installed separately if the launcher cannot run its installer:
 #   irm https://unsloth.ai/install.ps1 | iex
