@@ -1,0 +1,9 @@
+# Sparky Python dependencies
+discord.py>=2.3
+openai>=1.0
+pypdf>=3.0
+
+# Sparky also checks the Python version, Unsloth + llama.cpp runtime,
+# model/*.gguf + mmproj files, Windows PowerShell and optional ffmpeg.
+# Unsloth is installed separately:
+#   irm https://unsloth.ai/install.ps1 | iex
