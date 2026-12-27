@@ -258,7 +258,3 @@ and the Unsloth install; Python itself and ffmpeg are left installed.
 | Images/audio aren't understood | Check the `mmproj` file is present and the model supports it. |
 | Voice unavailable | Confirm Windows PowerShell and `System.Speech` are available. |
 | Bot doesn't answer in a channel | Mention it, DM it, use its private thread, check `!threads` mode, or check whether `!channel` locked it elsewhere. |
-
-## License
-
-No license file is included. Add one before distributing or accepting contributions.
