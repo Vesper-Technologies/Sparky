@@ -13,6 +13,13 @@ The default model is **LFM3-Omni-2B-BF16**, which supports text, images, audio, 
 video through its `mmproj` files. Sparky adds personality, memory, attachments, web search,
 reminders, maths, and text-to-speech around it.
 
+## About this project
+
+Sparky is a personal passion project, not a commercial product. It was created with
+substantial AI assistance, including AI-generated code and documentation. It is shared
+as-is for fun and experimentation, so expect rough edges, bugs, and the occasional
+unfinished idea. No warranty, no support contract, and no claims of production readiness.
+
 ## Features
 
 - **Local inference** through Unsloth and `llama-server` (llama.cpp). The model is
