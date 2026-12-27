@@ -18,11 +18,15 @@ reminders, maths, and text-to-speech around it.
 - **Local inference** through Unsloth and `llama-server` (llama.cpp). The model is
   downloaded into `model/` on first launch and then runs entirely on your machine.
 - **Discord or terminal** bodies. No browser chat server is included.
-- **Personality** defined in [`persona.txt`](persona.txt), with a casual, non-assistant voice.
+- **Personality** defined in [`persona.txt`](persona.txt): curious, chill, a bit nerdy,
+  with short lowercase replies and gentle bad puns.
 - **Senses:** text and documents (`.txt`, `.md`, `.csv`, `.json`, `.docx`, PDFs), images,
   audio clips, short videos, and public URLs pasted into chat.
-- **Memory:** per-person conversations, rolling summaries of older chats, and a
-  personality-filtered memory system that only keeps notes Sparky judges useful.
+- **Memory:** per-person conversations, rolling summaries, cross-chat recall when someone
+  starts a new thread, and a personality-filtered memory system that only keeps notes
+  Sparky judges useful.
+- **Moods:** small temporary AI moods (curious, amused, concerned, quiet, content, chill)
+  colour replies without claiming human feelings.
 - **Smarter replies:** live Discord message streaming, long-reply splitting, vibe matching,
   exact maths correction, and source links on search answers.
 - **Reminders:** natural phrases such as `remind me in 20 minutes to check the oven`.
@@ -56,10 +60,10 @@ Python packages are listed in [`requirements.txt`](requirements.txt):
 The [`start_sparky.bat`](start_sparky.bat) launcher does the setup before Python starts,
 with a step progress bar. It checks the Python version, Python packages, the
 Unsloth/llama.cpp runtime, the model and `mmproj` files, PowerShell and ffmpeg. Missing
-Python packages are installed with `pip`; Unsloth is installed with its official Windows
-installer if missing; ffmpeg is installed with winget if missing; and the model is
-downloaded from Hugging Face if absent. Results are recorded in `settings.json` under
-`dependencies`. Running `python sparky.py` directly afterwards is fine.
+Python packages are installed with `pip`; Unsloth is installed or repaired with its
+official Windows installer if missing or broken; ffmpeg is installed with winget if
+missing; and the model is downloaded from Hugging Face if absent. Results are recorded in
+`settings.json` under `dependencies`. Running `python sparky.py` directly afterwards is fine.
 
 ## Quick start
 
@@ -229,9 +233,9 @@ model files and dependencies you trust.
 ## Uninstall
 
 Run [`uninstall.bat`](uninstall.bat). It asks whether to remove everything (including
-settings, memory, reminders and the downloaded model) or keep your personal data, then
-requires you to type `UNINSTALL` to confirm. Shared Python packages, Unsloth and ffmpeg are
-left installed for other programs.
+settings, memory and reminders) or keep your personal data, then requires you to type
+`UNINSTALL` to confirm. Both modes remove the downloaded model, Sparky's Python packages
+and the Unsloth install; Python itself and ffmpeg are left installed.
 
 ## Troubleshooting
 
@@ -240,7 +244,9 @@ left installed for other programs.
 | `No GGUF model found` | Delete any incomplete `.part` files, check your connection, and let the first-launch download finish. |
 | Model download is slow or stops | It resumes automatically next launch; make sure there is enough disk space. |
 | `The 'unsloth' command was not found` | Let the automatic installer finish, or install Unsloth manually and open a new terminal. |
+| Unsloth errors like `No module named 'unsloth_cli'` | Run `start_sparky.bat`; it detects the broken install, repairs Unsloth, then restart Sparky. |
 | Package install fails | Run `python -m pip install -r requirements.txt` manually. |
+| `No module named 'openai.resources.chat'` | Run `start_sparky.bat`; it force-reinstalls broken packages, then restart Sparky. |
 | Discord rejects the token | Reset the token in the Developer Portal and run again. |
 | Images/audio aren't understood | Check the `mmproj` file is present and the model supports it. |
 | Voice unavailable | Confirm Windows PowerShell and `System.Speech` are available. |

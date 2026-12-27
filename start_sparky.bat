@@ -6,6 +6,7 @@ cd /d "%~dp0"
 set "PY="
 set "PYVER=unknown"
 set "PKG_STATUS=unknown"
+set "PKG_IMPORT=import discord, openai.resources.chat, pypdf"
 set "UNSLOTH_STATUS=unknown"
 set "FFMPEG_STATUS=unknown"
 set "MODEL_STATUS=unknown"
@@ -49,7 +50,7 @@ if errorlevel 1 (
 echo Python: !PYVER!
 
 call :progress 2 6 "Python packages"
-%PY% -c "import discord, openai, pypdf" >nul 2>&1
+%PY% -c "%PKG_IMPORT%" >nul 2>&1
 if errorlevel 1 (
     set "PKG_STATUS=installing"
     echo Installing Python packages...
@@ -62,32 +63,33 @@ if errorlevel 1 (
 ) else (
     set "PKG_STATUS=present"
 )
-%PY% -c "import discord, openai, pypdf" >nul 2>&1
+%PY% -c "%PKG_IMPORT%" >nul 2>&1
 if errorlevel 1 (
-    echo ERROR: Python packages are still missing.
+    echo Repairing a broken Python package install...
+    %PY% -m pip install --disable-pip-version-check --progress-bar on --force-reinstall -r "%~dp0requirements.txt"
+    if errorlevel 1 (
+        echo ERROR: Python package repair failed.
+        goto :fail
+    )
+    set "PKG_STATUS=repaired"
+)
+%PY% -c "%PKG_IMPORT%" >nul 2>&1
+if errorlevel 1 (
+    echo ERROR: Python packages are still missing or broken.
     goto :fail
 )
 echo Packages: !PKG_STATUS!
 
 call :progress 3 6 "Unsloth and llama.cpp"
-where unsloth >nul 2>&1
-if errorlevel 1 (
-    if exist "%USERPROFILE%\.unsloth\studio\bin\unsloth.exe" (
-        set "PATH=%USERPROFILE%\.unsloth\studio\bin;!PATH!"
-        set "UNSLOTH_STATUS=present"
-    ) else (
-        echo Installing Unsloth...
-        powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://unsloth.ai/install.ps1 | iex"
-        if exist "%USERPROFILE%\.unsloth\studio\bin\unsloth.exe" (
-            set "PATH=%USERPROFILE%\.unsloth\studio\bin;!PATH!"
-            set "UNSLOTH_STATUS=installed"
-        )
-    )
-) else (
-    set "UNSLOTH_STATUS=present"
+call :check_unsloth
+if not defined UNSLOTH_STATUS (
+    echo Unsloth is missing or broken. Installing/repairing it...
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://unsloth.ai/install.ps1 | iex"
+    call :check_unsloth
+    if defined UNSLOTH_STATUS set "UNSLOTH_STATUS=installed"
 )
 if not defined UNSLOTH_STATUS (
-    echo ERROR: Unsloth is required. Install it from https://unsloth.ai/ and restart.
+    echo ERROR: Unsloth is required and its install still looks broken.
     goto :fail
 )
 echo Unsloth: !UNSLOTH_STATUS!
@@ -145,6 +147,22 @@ echo.
 echo Sparky stopped (exit code !EXITCODE!). Press any key to close this window.
 pause >nul
 exit /b !EXITCODE!
+
+:check_unsloth
+set "UNSLOTH_STATUS="
+where unsloth >nul 2>&1
+if errorlevel 1 (
+    if exist "%USERPROFILE%\.unsloth\studio\bin\unsloth.exe" set "PATH=%USERPROFILE%\.unsloth\studio\bin;!PATH!"
+)
+where unsloth >nul 2>&1
+if errorlevel 1 exit /b 0
+unsloth --help >nul 2>&1
+if errorlevel 1 (
+    echo Unsloth installation is broken.
+    exit /b 0
+)
+set "UNSLOTH_STATUS=present"
+exit /b 0
 
 :find_python
 set "PY="

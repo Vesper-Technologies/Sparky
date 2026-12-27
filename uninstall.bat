@@ -11,11 +11,11 @@ echo ========================================
 echo             Sparky uninstaller
 echo ========================================
 echo.
-echo This removes Sparky's local files. Shared installs such as Python,
-echo pip packages, Unsloth and ffmpeg are left alone.
+echo This removes Sparky's local files, downloaded model, Python packages
+echo and Unsloth. Python itself and ffmpeg are left installed.
 echo.
-echo  1. Full uninstall - app, model, settings, memory and reminders
-echo  2. Remove app and model - keep settings, memory and reminders
+echo  1. Full uninstall - app, model, dependencies, settings, memory and reminders
+echo  2. Remove app, model and dependencies - keep settings, memory and reminders
 echo  3. Cancel
 echo.
 
@@ -59,6 +59,9 @@ call :remove_file ".gitattributes"
 for %%F in ("%~dp0*.pyc") do call :remove_file "%%~nxF"
 for %%F in ("%~dp0*.part") do call :remove_file "%%~nxF"
 
+echo.
+call :remove_dependencies
+
 if "%MODE%"=="1" (
     call :remove_file "settings.json"
     call :remove_file "memory.json"
@@ -79,7 +82,8 @@ if defined DRY_RUN (
     echo Dry run complete. Nothing was removed.
 ) else (
     echo Sparky files removed.
-    echo Shared Python packages, Unsloth and ffmpeg were left installed.
+    echo Downloaded model, Python packages and Unsloth were removed.
+    echo Python itself and ffmpeg were left installed.
     echo If this folder is now empty, you can delete it.
 )
 echo.
@@ -103,6 +107,33 @@ if defined DRY_RUN (
 ) else (
     echo   %~1\
     rmdir /s /q "%~dp0%~1" >nul 2>&1
+)
+exit /b 0
+
+:remove_dependencies
+if defined DRY_RUN (
+    echo [dry-run] Python packages: discord.py openai pypdf
+    echo [dry-run] Unsloth: %USERPROFILE%\.unsloth
+    exit /b 0
+)
+set "PY="
+where py >nul 2>&1 && set "PY=py -3"
+if not defined PY (
+    where python >nul 2>&1 && set "PY=python"
+)
+if defined PY (
+    echo Removing Python packages...
+    %PY% -m pip uninstall -y discord.py openai pypdf >nul 2>&1
+    if errorlevel 1 echo   Some Python packages were already missing or could not be removed.
+) else (
+    echo Python was not found; skipping Python package removal.
+)
+set "UNSLOTH_DIR=%USERPROFILE%\.unsloth"
+if exist "%UNSLOTH_DIR%" (
+    echo Removing Unsloth...
+    rmdir /s /q "%UNSLOTH_DIR%" >nul 2>&1
+) else (
+    echo Unsloth folder was not found.
 )
 exit /b 0
 
